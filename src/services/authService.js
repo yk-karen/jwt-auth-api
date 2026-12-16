@@ -1,82 +1,91 @@
+
 const User = require('../models/userModel');
+const LoginActivity = require('../models/loginActivityModel');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 
-// Hashes the password before storing it in the database.
+const ConflictError = require('../errors/ConflictError');
+const UnauthorizedError = require('../errors/UnauthorizedError');
+
+// Hashes the password before storing it.
 const hashPassword = async (password) => {
-    const hashedPassword = await bcrypt.hash(password, 10);
-    return hashedPassword;
+    return await bcrypt.hash(password, 10);
 };
 
 // Handles user registration.
 const registerUser = async (name, email, password) => {
-
-    // Checks whether the email is already registered.
-    const existingUser = await User.findOne({ email: email });
+    const existingUser = await User.findOne({ email });
 
     if (existingUser) {
-        throw new Error('Email already registered');
+        throw new ConflictError('Email already registered');
     }
 
-    // Hashes the password.
     const hashedPassword = await hashPassword(password);
 
-    // Creates a new user.
     const newUser = new User({
-        name: name,
-        email: email,
+        name,
+        email,
         password: hashedPassword
     });
 
-    // Saves the user in MongoDB.
     await newUser.save();
 
-    // Returns user details without the password.
     return {
         id: newUser._id,
         name: newUser.name,
-        email: newUser.email
+        email: newUser.email,
+        role: newUser.role
     };
 };
 
 // Handles user login.
-const loginUser = async (email, password) => {
+const loginUser = async (email, password, userAgent, ipAddress) => {
+    const user = await User.findOne({ email });
 
-    // Finds the user using their email.
-    const user = await User.findOne({ email: email });
+    const isPasswordCorrect = user
+        ? await bcrypt.compare(password, user.password)
+        : false;
 
-    // Checks whether the user exists.
-    if (!user) {
-        throw new Error('Invalid email or password');
+    // Record every login attempt.
+    await LoginActivity.create({
+        userId: user ? user._id : null,
+        email,
+        success: isPasswordCorrect,
+        userAgent,
+        ipAddress
+    });
+
+    if (!user || !isPasswordCorrect) {
+    const error = new UnauthorizedError('Invalid email or password');
+    error.code = 'INVALID_CREDENTIALS';
+    throw error;
     }
 
-    // Compares the entered password with the stored hash.
-    const isPasswordCorrect = await bcrypt.compare(password, user.password);
+    // Update the last successful login time.
+    user.lastLoginAt = new Date();
+    await user.save();
 
-    // Rejects incorrect passwords.
-    if (!isPasswordCorrect) {
-        throw new Error('Invalid email or password');
-    }
-
-    // Creates a JWT token that expires after one hour.
+    // Generate JWT with user ID and role.
     const token = jwt.sign(
-        { id: user._id },
+        {
+            sub: user._id.toString(),
+            role: user.role
+        },
         process.env.JWT_SECRET,
-        { expiresIn: '1h' }
-    );
+        { expiresIn: process.env.JWT_EXPIRES_IN || '1h' }    );
 
-    // Returns the token and user details.
     return {
-        token: token,
+        token,
+        expiresIn: 3600,
         user: {
             id: user._id,
             name: user.name,
-            email: user.email
+            email: user.email,
+            role: user.role
         }
     };
 };
 
-// Makes registration and login functions available to controllers.
 module.exports = {
     registerUser,
     loginUser

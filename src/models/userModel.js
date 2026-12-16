@@ -16,6 +16,16 @@ password: {
     type: String,
     required: true,
     minlength: 8
+},
+role: {
+    type: String,
+    enum: ['user', 'admin'],
+    default: 'user'
+},
+
+lastLoginAt: {
+    type: Date,
+    default: null
 }
 });
 // Creates a model using the user schema.
