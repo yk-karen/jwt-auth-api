@@ -1,52 +1,102 @@
 
-// Imports the User model to retrieve user information from MongoDB.
 const User = require('../models/userModel');
+const NotFoundError = require('../errors/NotFoundError');
+const ValidationError = require('../errors/ValidationError');
+const ForbiddenError = require('../errors/ForbiddenError');
 
-// Handles requests to view the authenticated user's profile.
+const { getAccountSummary } = require('../services/userService');
+const { performance } = require('perf_hooks');
+
+// Get the logged-in user's profile
 const getProfile = async (req, res) => {
-    try {
+    const user = await User.findById(req.user.id)
+        .select('name email role lastLoginAt');
 
-        // Retrieves the user ID attached to req.user by authentication middleware.
-        const userId = req.user.id;
-
-        // Searches MongoDB for the user with this ID.
-        // select('name email') retrieves only the name and email fields.
-        // This prevents the password hash from being retrieved for the response.
-        const user = await User.findById(userId).select('name email');
-
-        // Checks whether the user still exists in the database.
-        if (!user) {
-            return res.status(404).json({
-                success: false,
-                message: 'User not found'
-            });
-        }
-
-        // Returns the authenticated user's profile information.
-        return res.status(200).json({
-            success: true,
-            message: 'Profile fetched successfully',
-            data: {
-                id: user._id,
-                name: user.name,
-                email: user.email
-            }
-        });
-
-    } catch (error) {
-
-        // Displays unexpected errors in the server terminal.
-        console.error('Profile fetch error:', error.message);
-
-        // Sends a general server error response.
-        return res.status(500).json({
-            success: false,
-            message: 'Something went wrong while fetching the profile'
-        });
+    if (!user) {
+        throw new NotFoundError('User not found');
     }
+
+    return res.status(200).json({
+        success: true,
+        message: 'Profile fetched successfully',
+        data: {
+            id: user._id,
+            name: user.name,
+            email: user.email,
+            role: user.role,
+            lastLoginAt: user.lastLoginAt
+        }
+    });
 };
 
-// Makes the profile controller available to the routes.
+// Get account summary with parallel or sequential execution
+const getSummary = async (req, res) => {
+    const mode = req.query.mode || 'parallel';
+
+    if (!['parallel', 'sequential'].includes(mode)) {
+        throw new ValidationError('Validation failed', [
+            {
+                field: 'mode',
+                location: 'query',
+                message: 'mode must be parallel or sequential'
+            }
+        ]);
+    }
+
+    const startTime = performance.now();
+
+    const summary = await getAccountSummary(req.user.id, mode);
+
+    const timingMs = Number(
+        (performance.now() - startTime).toFixed(2)
+    );
+
+    return res.status(200).json({
+        success: true,
+        message: 'Summary fetched successfully',
+        data: {
+            ...summary,
+            timingMs
+        }
+    });
+};
+
+// Get a user by ID
+const getUserById = async (req, res) => {
+    const requestedUserId = req.params.id;
+
+    // Allow access only to the account owner or an admin
+    if (
+        req.user.id !== requestedUserId &&
+        req.user.role !== 'admin'
+    ) {
+        throw new ForbiddenError(
+            'You do not have permission to view this user'
+        );
+    }
+
+    const user = await User.findById(requestedUserId)
+        .select('name email role lastLoginAt');
+
+    if (!user) {
+        throw new NotFoundError('User not found');
+    }
+
+    return res.status(200).json({
+        success: true,
+        message: 'User details fetched successfully',
+        data: {
+            id: user._id,
+            name: user.name,
+            email: user.email,
+            role: user.role,
+            lastLoginAt: user.lastLoginAt
+        }
+    });
+};
+
 module.exports = {
-    getProfile
+    getProfile,
+    getSummary,
+    getUserById
 };

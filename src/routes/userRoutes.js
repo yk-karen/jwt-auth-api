@@ -1,21 +1,36 @@
 
-// Imports Express to create a router.
 const express = require('express');
-
-// Creates a router to manage user-related routes.
 const router = express.Router();
 
-// Imports the authentication middleware.
-// It checks whether the request contains a valid JWT.
 const authenticateToken = require('../middleware/authMiddleware');
+const authorize = require('../middleware/authorize');
+const validate = require('../middleware/validate');
 
-// Imports the controller that retrieves the user's profile.
-const { getProfile } = require('../controllers/userController');
+const {
+    userIdValidator
+} = require('../validators/userValidators');
 
-// Creates a GET route for the user's profile.
-// First, authenticateToken checks the JWT.
-// If authentication succeeds, next() passes control to getProfile.
+const {
+    getProfile,
+    getSummary,
+    getUserById
+} = require('../controllers/userController');
+
+// Get logged-in user's profile
 router.get('/profile', authenticateToken, getProfile);
 
-// Makes the user routes available to app.js.
+// Get account summary
+router.get('/me/summary', authenticateToken, getSummary);
+
+
+
+// Get a user by ID
+router.get(
+    '/:id',
+    authenticateToken,
+    userIdValidator,
+    validate,
+    getUserById
+);
+
 module.exports = router;
